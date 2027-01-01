@@ -113,6 +113,9 @@
     margin-bottom: 8px;
   }
   .controls { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+  .rpe-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .rpe-buttons button { min-width: 42px; padding: 8px 10px; }
+  .rpe-cue { min-height: 1.5em; color: var(--accent); margin-top: 10px; }
   button.btn {
     background: var(--panel-alt);
     color: var(--text);
@@ -245,6 +248,11 @@
         <div class="chapters" id="chapter-chips"></div>
       </div>
     </div>
+    <div class="panel hidden" id="rpe-panel" aria-live="polite">
+      <strong id="rpe-prompt">How hard was that set?</strong>
+      <div class="rpe-buttons" id="rpe-buttons" aria-label="Rate perceived exertion"></div>
+      <div class="rpe-cue" id="rpe-cue"></div>
+    </div>
     <div class="panel">
       <div class="subtitle" style="margin-bottom: 8px;">
         Workout Steps (click any step to jump · Shortcuts: Space Play/Pause · N Skip · R Reset)
@@ -299,6 +307,9 @@
     timerId: null,
     lastTick: 0,
     audioCtx: null,
+    restBase: 0,
+    restRated: false,
+    rpeSuppressed: true,
   };
   let builderExercises = (data.exercises || []).map((e) => ({ ...e }));
 
@@ -310,6 +321,9 @@
   const elSection = document.getElementById("section-pill");
   const elNext = document.getElementById("next-cue");
   const elRing = document.getElementById("progress-ring");
+  const elRpePanel = document.getElementById("rpe-panel");
+  const elRpeCue = document.getElementById("rpe-cue");
+  const elRpeButtons = document.getElementById("rpe-buttons");
   const elList = document.getElementById("step-list");
   const elChapters = document.getElementById("chapter-chips");
   const btnPlay = document.getElementById("btn-play");
@@ -356,6 +370,7 @@
 
   function loadPreset(preset) {
     stop();
+    hideRpePanel();
     state.activePreset = preset.id;
     state.title = preset.title;
     state.steps = preset.steps;
@@ -427,6 +442,11 @@
 
   function updateDisplay() {
     const step = state.steps[state.idx];
+    const showRpe = Boolean(data.adaptive_rest && !state.rpeSuppressed && step?.kind === "rest");
+    elRpePanel.classList.toggle("hidden", !showRpe);
+    elRpeButtons.querySelectorAll("button").forEach((button) => {
+      button.disabled = state.restRated;
+    });
     if (!step) {
       elCueNow.textContent = "Done!";
       elCueTimer.textContent = "0:00";
@@ -448,7 +468,17 @@
     state.idx = idx;
     const step = state.steps[idx];
     if (!step) { stop(); updateDisplay(); return; }
+    if (data.adaptive_rest && step.kind === "rpe") {
+      enterStep(idx + 1);
+      return;
+    }
     state.remaining = step.duration_seconds;
+    if (data.adaptive_rest && step.kind === "rest") {
+      state.rpeSuppressed = false;
+      state.restBase = step.duration_seconds;
+      state.restRated = false;
+      elRpeCue.textContent = "";
+    }
     if (["countdown", "set", "exercise", "rest", "complete"].includes(step.kind)) {
       playTone(step.kind);
     }
@@ -457,8 +487,15 @@
   }
 
   function jumpTo(idx) {
+    if (data.adaptive_rest && state.steps[idx]?.kind === "rpe") idx += 1;
     state.idx = idx;
     state.remaining = state.steps[idx]?.duration_seconds || 0;
+    if (data.adaptive_rest && state.steps[idx]?.kind === "rest") {
+      state.rpeSuppressed = false;
+      state.restBase = state.steps[idx].duration_seconds;
+      state.restRated = false;
+      elRpeCue.textContent = "";
+    }
     if (state.running) enterStep(idx);
     else renderAll();
   }
@@ -495,9 +532,58 @@
 
   function reset() {
     stop();
+    hideRpePanel();
+    state.rpeSuppressed = true;
     state.idx = 0;
     state.remaining = state.steps[0]?.duration_seconds || 0;
     renderAll();
+  }
+
+  function hideRpePanel() {
+    elRpePanel.classList.add("hidden");
+    elRpeCue.textContent = "";
+    state.restRated = false;
+    state.rpeSuppressed = true;
+  }
+
+  function applyRpe(rpe) {
+    const step = state.steps[state.idx];
+    if (!data.adaptive_rest || step?.kind !== "rest" || state.restRated) return;
+    const rules = data.adaptive_rules;
+    const rule = rules.rules.find((item) => rpe >= item.rpe_min && rpe <= item.rpe_max);
+    if (!rule) return;
+    const base = state.restBase;
+    const elapsed = base - state.remaining;
+    const floor = Math.min(rules.min_rest_seconds, base);
+    const ceiling = Math.max(base, Math.min(rules.max_rest_seconds, base + rules.max_extra_seconds));
+    const adjusted = Math.min(ceiling, Math.max(floor, base + rule.delta_seconds));
+    const delta = adjusted - base;
+    let cue;
+    if (delta > 0) {
+      cue = `That was ${rule.label}, taking ${delta} extra ${delta === 1 ? "second" : "seconds"} of rest.`;
+    } else if (delta < 0) {
+      const cut = -delta;
+      cue = `That was ${rule.label}, cutting ${cut} ${cut === 1 ? "second" : "seconds"} of rest.`;
+    } else if (rule.delta_seconds === 0) {
+      cue = "Steady effort, keeping rest as planned.";
+    } else {
+      cue = `That was ${rule.label}, keeping rest as planned.`;
+    }
+    state.restRated = true;
+    state.remaining = Math.max(0, adjusted - elapsed);
+    elRpeCue.textContent = cue;
+    speak(cue);
+    updateDisplay();
+  }
+
+  for (let rpe = 1; rpe <= 10; rpe++) {
+    const button = document.createElement("button");
+    button.className = "btn";
+    button.type = "button";
+    button.textContent = String(rpe);
+    button.setAttribute("aria-label", `RPE ${rpe}`);
+    button.onclick = () => applyRpe(rpe);
+    elRpeButtons.appendChild(button);
   }
 
   btnPlay.onclick = () => (state.running ? stop() : start());
@@ -644,6 +730,7 @@
   };
   document.getElementById("btn-apply").onclick = () => {
     stop();
+    hideRpePanel();
     state.activePreset = null;
     const built = compileStepsFromBuilder();
     state.title = built.title;
