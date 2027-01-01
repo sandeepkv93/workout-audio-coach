@@ -3,8 +3,9 @@ from __future__ import annotations
 import argparse
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from workout_audio_coach import cli, config, localization, planner, routines
+from workout_audio_coach import adaptive, cli, config, localization, planner, routines
 
 StepTuple = tuple[
     str | None,
@@ -375,8 +376,43 @@ class AdaptivePlannerCLITests(unittest.TestCase):
     def test_parser_help_documents_adaptive_rest_rules(self) -> None:
         help_text = " ".join(cli.create_parser().format_help().split())
         self.assertIn("--adaptive-rest", help_text)
-        self.assertIn("10s floor", help_text)
-        self.assertIn("300s ceiling", help_text)
+        for rule in adaptive.ADAPTIVE_REST_RULES:
+            rpe_range = (
+                str(rule.rpe_min)
+                if rule.rpe_min == rule.rpe_max
+                else f"{rule.rpe_min}-{rule.rpe_max}"
+            )
+            if rule.delta_seconds < 0:
+                expected_band = f"{rpe_range} cut {-rule.delta_seconds:g}s"
+            elif rule.delta_seconds > 0:
+                expected_band = f"{rpe_range} add {rule.delta_seconds:g}s"
+            else:
+                expected_band = f"{rpe_range} keep"
+            self.assertIn(expected_band, help_text)
+
+        min_rest = f"{adaptive.MIN_REST_SECONDS:g}s"
+        max_rest = f"{adaptive.MAX_REST_SECONDS:g}s"
+        max_extra = f"{adaptive.MAX_EXTRA_SECONDS:g}s"
+        self.assertIn(f"floor min({min_rest}, base)", help_text)
+        self.assertIn(f"ceiling max(base, min({max_rest}, base+{max_extra}))", help_text)
+
+    def test_parser_help_updates_when_adaptive_constants_change(self) -> None:
+        custom_rules = (
+            adaptive.AdaptiveRestRule(rpe_min=1, rpe_max=5, delta_seconds=-25, label="easy"),
+            adaptive.AdaptiveRestRule(rpe_min=6, rpe_max=10, delta_seconds=50, label="brutal"),
+        )
+        with (
+            mock.patch.object(cli, "ADAPTIVE_REST_RULES", custom_rules),
+            mock.patch.object(cli, "MIN_REST_SECONDS", 12.0),
+            mock.patch.object(cli, "MAX_REST_SECONDS", 240.0),
+            mock.patch.object(cli, "MAX_EXTRA_SECONDS", 75.0),
+        ):
+            help_text = " ".join(cli.create_parser().format_help().split())
+
+        self.assertIn("1-5 cut 25s", help_text)
+        self.assertIn("6-10 add 50s", help_text)
+        self.assertIn("floor min(12s, base)", help_text)
+        self.assertIn("ceiling max(base, min(240s, base+75s))", help_text)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,12 @@ from pathlib import Path
 from workout_audio_coach import audio as _audio
 from workout_audio_coach import tts as _tts
 from workout_audio_coach._version import __version__
+from workout_audio_coach.adaptive import (
+    ADAPTIVE_REST_RULES,
+    MAX_EXTRA_SECONDS,
+    MAX_REST_SECONDS,
+    MIN_REST_SECONDS,
+)
 from workout_audio_coach.config import (
     DEFAULT_COUNTDOWN_GAP_SECONDS,
     DEFAULT_SET_START_GAP_SECONDS,
@@ -132,6 +138,30 @@ def build_workout_audio(
         config,
         plan=plan,
         segment_loader=load_or_generate_segment,
+    )
+
+
+def _format_adaptive_rest_help() -> str:
+    bands: list[str] = []
+    for rule in ADAPTIVE_REST_RULES:
+        rpe_range = (
+            str(rule.rpe_min) if rule.rpe_min == rule.rpe_max else f"{rule.rpe_min}-{rule.rpe_max}"
+        )
+        if rule.delta_seconds < 0:
+            effect = f"cut {-rule.delta_seconds:g}s"
+        elif rule.delta_seconds > 0:
+            effect = f"add {rule.delta_seconds:g}s"
+        else:
+            effect = "keep"
+        bands.append(f"{rpe_range} {effect}")
+    min_rest = f"{MIN_REST_SECONDS:g}s"
+    max_rest = f"{MAX_REST_SECONDS:g}s"
+    max_extra = f"{MAX_EXTRA_SECONDS:g}s"
+    return (
+        f"Prompt for 1-10 RPE before rest and adjust rest: RPE {', '.join(bands)} "
+        f"(clamped to floor min({min_rest}, base) and ceiling "
+        f"max(base, min({max_rest}, base+{max_extra}))). "
+        "Live coach and HTML player apply it; static plans carry the prompt and base rest."
     )
 
 
@@ -287,12 +317,7 @@ def create_parser() -> argparse.ArgumentParser:
         "--adaptive-rest",
         action="store_true",
         default=False,
-        help=(
-            "Prompt for 1-10 RPE before rest and adjust rest: RPE 1-2 cut 30s, "
-            "3-4 cut 15s, 5-6 keep, 7-8 add 15s, 9 add 30s, 10 add 45s "
-            "(clamped to a 10s floor and 300s ceiling). Live coach and HTML "
-            "player apply it; static plans carry the prompt and base rest."
-        ),
+        help=_format_adaptive_rest_help(),
     )
     parser.add_argument(
         "--announce-halfway",
