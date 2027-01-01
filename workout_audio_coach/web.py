@@ -92,7 +92,10 @@ def _build_initial_exercises_payload(config: WorkoutConfig) -> list[dict[str, ob
     ]
 
 
-def _serialize_timeline_steps(timeline: WorkoutTimeline) -> list[dict[str, object]]:
+def _serialize_timeline_steps(
+    timeline: WorkoutTimeline, plan: Sequence[WorkoutStep] | None = None
+) -> list[dict[str, object]]:
+    rest_bases = [step.rest_base_seconds for step in plan] if plan is not None else []
     return [
         {
             "index": entry.index,
@@ -102,8 +105,9 @@ def _serialize_timeline_steps(timeline: WorkoutTimeline) -> list[dict[str, objec
             "start_seconds": entry.start_seconds,
             "end_seconds": entry.end_seconds,
             "duration_seconds": round(max(0.1, entry.end_seconds - entry.start_seconds), 3),
+            "rest_base_seconds": rest_bases[index] if index < len(rest_bases) else None,
         }
-        for entry in timeline.entries
+        for index, entry in enumerate(timeline.entries)
     ]
 
 
@@ -118,7 +122,9 @@ def _serialize_chapters(timeline: WorkoutTimeline) -> list[dict[str, object]]:
     ]
 
 
-def _build_builtin_presets_payload(language: str) -> list[dict[str, object]]:
+def _build_builtin_presets_payload(
+    language: str, adaptive_rest: bool = False
+) -> list[dict[str, object]]:
     presets_payload: list[dict[str, object]] = []
     for key, routine in BUILTIN_PRESETS.items():
         preset_cfg = WorkoutConfig(
@@ -143,6 +149,7 @@ def _build_builtin_presets_payload(language: str) -> list[dict[str, object]]:
             announce_halfway=bool(routine.announce_halfway),
             announce_last_set=bool(routine.announce_last_set),
             routine=routine,
+            adaptive_rest=adaptive_rest,
         )
         preset_plan = build_workout_plan(preset_cfg)
         preset_timeline = build_estimated_timeline(preset_plan)
@@ -156,7 +163,7 @@ def _build_builtin_presets_payload(language: str) -> list[dict[str, object]]:
                 "total_seconds": preset_timeline.total_seconds,
                 "formatted_duration": format_duration(preset_timeline.total_seconds),
                 "chapters": _serialize_chapters(preset_timeline),
-                "steps": _serialize_timeline_steps(preset_timeline),
+                "steps": _serialize_timeline_steps(preset_timeline, preset_plan),
                 "exercises": _exercises_payload_from_routine(routine),
             }
         )
@@ -195,9 +202,9 @@ def render_workout_html(
         "total_seconds": resolved_timeline.total_seconds,
         "formatted_duration": format_duration(resolved_timeline.total_seconds),
         "chapters": _serialize_chapters(resolved_timeline),
-        "steps": _serialize_timeline_steps(resolved_timeline),
+        "steps": _serialize_timeline_steps(resolved_timeline, plan),
         "exercises": _build_initial_exercises_payload(config),
-        "presets": _build_builtin_presets_payload(config.language),
+        "presets": _build_builtin_presets_payload(config.language, config.adaptive_rest),
     }
 
     template = (

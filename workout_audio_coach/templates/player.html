@@ -308,6 +308,7 @@
     lastTick: 0,
     audioCtx: null,
     restBase: 0,
+    restStepIdx: null,
     restRated: false,
     rpeSuppressed: true,
   };
@@ -442,7 +443,7 @@
 
   function updateDisplay() {
     const step = state.steps[state.idx];
-    const showRpe = Boolean(data.adaptive_rest && !state.rpeSuppressed && step?.kind === "rest");
+    const showRpe = Boolean(data.adaptive_rest && !state.rpeSuppressed && isAdaptiveRest(step));
     elRpePanel.classList.toggle("hidden", !showRpe);
     elRpeButtons.querySelectorAll("button").forEach((button) => {
       button.disabled = state.restRated;
@@ -458,10 +459,15 @@
     elSection.textContent = step.section;
     const next = state.steps[state.idx + 1];
     elNext.textContent = next ? `Next: ${next.text || "[silence]"}` : "Final step";
+    const stepProgress = Math.max(0, Math.min(1, 1 - state.remaining / Math.max(0.1, step.duration_seconds)));
     const frac = state.steps.length
-      ? (state.idx + (1 - state.remaining / Math.max(0.1, step.duration_seconds))) / state.steps.length
+      ? (state.idx + stepProgress) / state.steps.length
       : 0;
     elRing.style.strokeDashoffset = String(CIRC * (1 - Math.max(0, Math.min(1, frac))));
+  }
+
+  function isAdaptiveRest(step) {
+    return step?.kind === "rest" || step?.rest_base_seconds != null;
   }
 
   function enterStep(idx) {
@@ -472,13 +478,17 @@
       enterStep(idx + 1);
       return;
     }
-    state.remaining = step.duration_seconds;
-    if (data.adaptive_rest && step.kind === "rest") {
+    const isRest = data.adaptive_rest && isAdaptiveRest(step);
+    const resumingRatedRest = isRest && state.restStepIdx === idx && state.restRated;
+    if (!resumingRatedRest) state.remaining = step.duration_seconds;
+    if (isRest && !resumingRatedRest) {
       state.rpeSuppressed = false;
-      state.restBase = step.duration_seconds;
+      state.restBase = step.rest_base_seconds ?? step.duration_seconds;
+      state.restStepIdx = idx;
       state.restRated = false;
       elRpeCue.textContent = "";
     }
+    if (resumingRatedRest) { renderAll(); return; }
     if (["countdown", "set", "exercise", "rest", "complete"].includes(step.kind)) {
       playTone(step.kind);
     }
@@ -490,9 +500,10 @@
     if (data.adaptive_rest && state.steps[idx]?.kind === "rpe") idx += 1;
     state.idx = idx;
     state.remaining = state.steps[idx]?.duration_seconds || 0;
-    if (data.adaptive_rest && state.steps[idx]?.kind === "rest") {
+    if (data.adaptive_rest && isAdaptiveRest(state.steps[idx])) {
       state.rpeSuppressed = false;
-      state.restBase = state.steps[idx].duration_seconds;
+      state.restBase = state.steps[idx].rest_base_seconds ?? state.steps[idx].duration_seconds;
+      state.restStepIdx = idx;
       state.restRated = false;
       elRpeCue.textContent = "";
     }
@@ -548,29 +559,29 @@
 
   function applyRpe(rpe) {
     const step = state.steps[state.idx];
-    if (!data.adaptive_rest || step?.kind !== "rest" || state.restRated) return;
+    if (!data.adaptive_rest || !isAdaptiveRest(step) || state.restRated) return;
     const rules = data.adaptive_rules;
     const rule = rules.rules.find((item) => rpe >= item.rpe_min && rpe <= item.rpe_max);
     if (!rule) return;
     const base = state.restBase;
-    const elapsed = base - state.remaining;
     const floor = Math.min(rules.min_rest_seconds, base);
     const ceiling = Math.max(base, Math.min(rules.max_rest_seconds, base + rules.max_extra_seconds));
     const adjusted = Math.min(ceiling, Math.max(floor, base + rule.delta_seconds));
     const delta = adjusted - base;
+    const formatSeconds = (seconds) => Number(seconds.toFixed(6)).toString();
+    const amount = formatSeconds(Math.abs(delta));
     let cue;
     if (delta > 0) {
-      cue = `That was ${rule.label}, taking ${delta} extra ${delta === 1 ? "second" : "seconds"} of rest.`;
+      cue = `That was ${rule.label}, taking ${amount} extra ${amount === "1" ? "second" : "seconds"} of rest.`;
     } else if (delta < 0) {
-      const cut = -delta;
-      cue = `That was ${rule.label}, cutting ${cut} ${cut === 1 ? "second" : "seconds"} of rest.`;
+      cue = `That was ${rule.label}, cutting ${amount} ${amount === "1" ? "second" : "seconds"} of rest.`;
     } else if (rule.delta_seconds === 0) {
       cue = "Steady effort, keeping rest as planned.";
     } else {
       cue = `That was ${rule.label}, keeping rest as planned.`;
     }
     state.restRated = true;
-    state.remaining = Math.max(0, adjusted - elapsed);
+    state.remaining = Math.max(0, state.remaining + (adjusted - base));
     elRpeCue.textContent = cue;
     speak(cue);
     updateDisplay();
