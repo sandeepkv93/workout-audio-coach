@@ -24,6 +24,7 @@ StepKind = Literal[
     "set",
     "rep",
     "rest",
+    "rpe",
     "cue",
     "exercise",
     "complete",
@@ -111,6 +112,7 @@ class WorkoutConfig:
     live: bool = False
     live_silent: bool = False
     html_file: Path | None = None
+    adaptive_rest: bool = False
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,7 @@ class WorkoutStep:
     target_interval: float | None = None
     kind: StepKind = field(default="cue", compare=False)
     section: str | None = field(default=None, compare=False)
+    rest_base_seconds: float | None = field(default=None, compare=False)
 
 
 def positive_int(value: str) -> int:
