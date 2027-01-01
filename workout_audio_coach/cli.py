@@ -284,6 +284,17 @@ def create_parser() -> argparse.ArgumentParser:
         help="Comma-separated seconds remaining to announce during rest (e.g. '10,3,2,1').",
     )
     parser.add_argument(
+        "--adaptive-rest",
+        action="store_true",
+        default=False,
+        help=(
+            "Prompt for 1-10 RPE before rest and adjust rest: RPE 1-2 cut 30s, "
+            "3-4 cut 15s, 5-6 keep, 7-8 add 15s, 9 add 30s, 10 add 45s "
+            "(clamped to a 10s floor and 300s ceiling). Live coach and HTML "
+            "player apply it; static plans carry the prompt and base rest."
+        ),
+    )
+    parser.add_argument(
         "--announce-halfway",
         action=argparse.BooleanOptionalAction,
         default=None,
@@ -596,6 +607,7 @@ def build_config(args: argparse.Namespace) -> WorkoutConfig:
         live=live_mode,
         live_silent=bool(getattr(args, "live_silent", False)),
         html_file=html_file,
+        adaptive_rest=bool(getattr(args, "adaptive_rest", False)),
     )
 
 
