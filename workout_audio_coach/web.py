@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
 
+from workout_audio_coach.adaptive import adaptive_rules_payload
 from workout_audio_coach.config import WorkoutConfig, WorkoutStep, default_cache_dir
 from workout_audio_coach.planner import build_workout_plan
 from workout_audio_coach.routines import BUILTIN_PRESETS, WorkoutRoutine
@@ -189,6 +190,8 @@ def render_workout_html(
         "announce_halfway": config.announce_halfway,
         "announce_last_set": config.announce_last_set,
         "rest_warnings": list(config.rest_warnings),
+        "adaptive_rest": config.adaptive_rest,
+        "adaptive_rules": adaptive_rules_payload(),
         "total_seconds": resolved_timeline.total_seconds,
         "formatted_duration": format_duration(resolved_timeline.total_seconds),
         "chapters": _serialize_chapters(resolved_timeline),
