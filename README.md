@@ -17,6 +17,7 @@
 - **Pluggable & offline-capable TTS:** `gtts` (online, with `--tts-tld`/`--tts-slow`), `edge` (optional neural `edge-tts`), `piper` (offline neural ONNX), `espeak`, macOS `say`, and 100% offline `tone` chimes (zero network and zero `ffmpeg` required for `.wav`), synthesized concurrently (`--tts-workers`) with atomic self-healing caching (`--cache-stats`, `--clear-cache`).
 - **Multi-language localization:** Built-in phrase packs (`en`, `es`, `fr`, `de`, `it`, `pt`, `hi`, `ja`, `ko`, `zh`) plus `--phrase KEY=VALUE` overrides.
 - **Live & interactive outputs:** Real-time interactive terminal coach (`--live`), self-contained interactive HTML5 player & visual routine builder (`--export-html`), timestamped cue sheets (`.vtt`, `.srt`, `.lrc`, `.json`), and audio metadata tags (`--title`).
+- **Adaptive RPE-based rest:** Optional `--adaptive-rest` mode prompts for 1–10 RPE after each set and dynamically adjusts rest durations in real time during `--live` sessions and `--export-html` web players.
 
 ## Setup
 
@@ -90,6 +91,39 @@ uv run workout-audio-coach --preset tabata --tts-backend tone --live
 # Export a self-contained HTML5 player + visual routine builder (works offline in any browser)
 uv run workout-audio-coach --routine examples/full_body.toml --export-html player.html
 ```
+
+### Adaptive Rest (`--adaptive-rest`)
+
+Pass `--adaptive-rest` (off by default) to prompt for a 1–10 Rate of Perceived Exertion (RPE) after each set and adjust that rest period on the fly:
+
+| RPE | Effort Label | Delta |
+| --- | --- | --- |
+| 1–2 | `easy` | `-30s` |
+| 3–4 | `easy` | `-15s` |
+| 5–6 | `steady` | `0s` |
+| 7–8 | `hard` | `+15s` |
+| 9 | `brutal` | `+30s` |
+| 10 | `brutal` | `+45s` |
+
+Adjusted rest is clamped to a `10s` floor (`min(10s, base)`) and a `300s` ceiling with at most `+60s` added above base (`max(base, min(300s, base + 60s))`). Rest warnings (`--rest-warnings`) are not split into separate warning steps in adaptive mode because rest duration can change dynamically.
+
+- **Live terminal coach (`--live`):** Prompts `"Rate your effort from 1 to 10"` after each set, then starts the base rest countdown. Pressing a digit key during rest (`1`–`9` for RPE 1–9, `0` for RPE 10; first rating per rest) adjusts the remaining countdown to `max(0, adjusted - elapsed)` and prints the adjustment cue once. `[Space]` (pause), `[N]` (skip), and `[Q]` (quit) keep working, and pressing no digit leaves the base rest unchanged.
+- **HTML5 player (`--export-html`):** Advances straight from the RPE prompt step into the rest step and displays `1`–`10` RPE buttons during rest. Clicking a button (one rating per rest) updates the remaining timer (`max(0, adjusted - elapsed)`), shows the cue text, and speaks it via Web Speech.
+- **Static audio & plans (`--output-file`, `--preview`, `--script-file`, `--timestamps-file`):** Adaptation is not possible in a pre-rendered file or static plan, so static outputs carry the `"Rate your effort from 1 to 10"` prompt cue followed by the unsplit base rest duration.
+
+#### Example Adaptive Session
+
+```bash
+uv run workout-audio-coach \
+  --reps 8 --sets 4 --rep-gap 1 --set-gap 45 \
+  --adaptive-rest --tts-backend tone --live
+```
+
+With a `45s` base rest between sets:
+
+1. **After Set 1 (RPE 3):** You press `3` during rest. The coach announces *"That was easy, cutting 15 seconds of rest."* and updates total rest to `30s` (so if `5s` already elapsed, `25s` remain).
+2. **After Set 2 (RPE 5):** You press `5` during rest. The coach announces *"Steady effort, keeping rest as planned."* and keeps total rest at `45s`.
+3. **After Set 3 (RPE 9):** You press `9` during rest. The coach announces *"That was brutal, taking 30 extra seconds of rest."* and extends total rest to `75s`, then continues to the final Set 4.
 
 ### Neural & Offline TTS Backends + Cache Management
 
