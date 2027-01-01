@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
+from workout_audio_coach.adaptive import adjust_rest, rpe_from_key
 from workout_audio_coach.config import StepKind, WorkoutConfig, WorkoutStep
 from workout_audio_coach.pcm import PCMAudio
 from workout_audio_coach.timeline import (
@@ -65,6 +66,14 @@ def render_progress_bar(fraction: float, *, width: int = 24) -> str:
     clamped = max(0.0, min(1.0, fraction))
     filled = round(clamped * width)
     return f"[{'#' * filled}{'-' * (width - filled)}] {round(clamped * 100):3d}%"
+
+
+def _format_rest_seconds(seconds: float) -> str:
+    normalized = 0.0 if seconds == 0 else seconds
+    formatted = f"{normalized:.6f}".rstrip("0").rstrip(".")
+    if formatted == "0" and normalized != 0:
+        return f"{normalized:g}"
+    return formatted
 
 
 class _TTYKeyPoller:
@@ -154,9 +163,12 @@ def run_live_coach(
     )
     use_tone_kind = config.tts_backend == "tone"
 
+    controls = "Controls: [Space] Pause/Resume  [N] Skip step  [Q] Quit"
+    if config.adaptive_rest:
+        controls += "  [1-9, 0=10] Rate RPE"
     stream.write(
         f"Workout Audio Coach LIVE  (est. {format_duration(estimated.total_seconds)})\n"
-        "Controls: [Space] Pause/Resume  [N] Skip step  [Q] Quit\n\n"
+        f"{controls}\n\n"
     )
     stream.flush()
 
@@ -167,6 +179,7 @@ def run_live_coach(
 
     def _run_loop(poll_key: KeyReader) -> None:
         nonlocal steps_completed, steps_skipped, aborted
+        pending_rpe_rest = False
         for idx, step in enumerate(plan, start=1):
             label = step.spoken_text or "[silence]"
             section = step.section or "Workout"
@@ -188,13 +201,36 @@ def run_live_coach(
                 else:
                     spoken_seconds = estimate_spoken_duration(step.spoken_text)
 
+            if config.adaptive_rest and step.kind == "rpe":
+                stream.write("  Rate your effort 1-10 (keys 1-9, 0 = 10) during rest:\n")
+                stream.flush()
+                pending_rpe_rest = True
+                is_adaptive_rest = False
+            else:
+                is_adaptive_rest = (
+                    config.adaptive_rest
+                    and step.kind in ("rest", "silence")
+                    and (pending_rpe_rest or step.rest_base_seconds is not None)
+                )
+                pending_rpe_rest = False
+
             if step.target_interval is not None and step.target_interval > 0:
                 wait_remaining = max(0.0, step.target_interval - spoken_seconds)
+                has_target_interval = True
             else:
                 wait_remaining = max(0.0, step.gap_after)
+                has_target_interval = False
+
+            if step.rest_base_seconds is not None:
+                base_rest = step.rest_base_seconds
+                elapsed_in_rest = spoken_seconds if has_target_interval else 0.0
+            else:
+                base_rest = wait_remaining
+                elapsed_in_rest = 0.0
 
             paused = False
             skipped = False
+            rated = False
             while wait_remaining > 0 or paused:
                 key = poll_key()
                 if key == "q":
@@ -207,6 +243,18 @@ def run_live_coach(
                 elif key == "n":
                     skipped = True
                     break
+                elif is_adaptive_rest and not rated and key is not None:
+                    rpe = rpe_from_key(key)
+                    if rpe is not None:
+                        rated = True
+                        adjustment = adjust_rest(base_rest, rpe)
+                        wait_remaining = max(0.0, adjustment.adjusted_seconds - elapsed_in_rest)
+                        total_text = _format_rest_seconds(adjustment.adjusted_seconds)
+                        stream.write(
+                            f"  RPE {adjustment.rpe}: {adjustment.cue}"
+                            f" Rest now {total_text}s total.\n"
+                        )
+                        stream.flush()
 
                 if paused:
                     sleep_fn(tick_seconds)
@@ -216,6 +264,7 @@ def run_live_coach(
                 if chunk > 0:
                     sleep_fn(chunk)
                     wait_remaining -= chunk
+                    elapsed_in_rest += chunk
 
             if skipped:
                 steps_skipped += 1
