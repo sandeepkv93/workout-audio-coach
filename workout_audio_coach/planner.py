@@ -21,8 +21,28 @@ def build_rest_steps(
     rest_warnings: Sequence[int] = (),
     timing_mode: TimingMode = "gap",
     section: str | None = None,
+    adaptive_rest: bool = False,
 ) -> list[WorkoutStep]:
     """Build steps for a rest period, splitting silence for any configured rest warnings."""
+    if adaptive_rest and duration_seconds > 0:
+        return [
+            WorkoutStep(
+                spoken_text="Rate your effort from 1 to 10",
+                gap_after=0.0,
+                kind="rpe",
+                section=section,
+                rest_base_seconds=duration_seconds,
+            ),
+            WorkoutStep(
+                spoken_text=phrases.rest if announce_rest else None,
+                gap_after=duration_seconds,
+                kind="rest" if announce_rest else "silence",
+                target_interval=duration_seconds if timing_mode == "cadence" else None,
+                section=section,
+                rest_base_seconds=duration_seconds,
+            ),
+        ]
+
     active_warnings = sorted({w for w in rest_warnings if 0 < w < duration_seconds}, reverse=True)
     steps: list[WorkoutStep] = []
 
@@ -378,6 +398,7 @@ def _build_exercise_steps(
                     rest_warnings=config.rest_warnings,
                     timing_mode=config.timing_mode,
                     section=f"Rest after {section_name}",
+                    adaptive_rest=config.adaptive_rest,
                 )
             )
 
@@ -482,6 +503,7 @@ def _build_circuit_steps(
                         rest_warnings=config.rest_warnings,
                         timing_mode=config.timing_mode,
                         section=f"Rest before {circuit.exercises[ex_idx + 1].name}",
+                        adaptive_rest=config.adaptive_rest,
                     )
                 )
 
@@ -494,6 +516,7 @@ def _build_circuit_steps(
                     rest_warnings=config.rest_warnings,
                     timing_mode=config.timing_mode,
                     section=f"Rest after {section_prefix}",
+                    adaptive_rest=config.adaptive_rest,
                 )
             )
 
@@ -559,6 +582,7 @@ def build_workout_plan(config: WorkoutConfig) -> list[WorkoutStep]:
                         rest_warnings=config.rest_warnings,
                         timing_mode=config.timing_mode,
                         section=f"Transition to {next_name}",
+                        adaptive_rest=config.adaptive_rest,
                     )
                 )
 
@@ -579,6 +603,7 @@ def build_workout_plan(config: WorkoutConfig) -> list[WorkoutStep]:
                         rest_warnings=config.rest_warnings,
                         timing_mode=config.timing_mode,
                         section=f"Transition to {next_name}",
+                        adaptive_rest=config.adaptive_rest,
                     )
                 )
     elif config.duration is not None:
