@@ -216,16 +216,17 @@ def run_live_coach(
 
             if step.target_interval is not None and step.target_interval > 0:
                 wait_remaining = max(0.0, step.target_interval - spoken_seconds)
-                has_target_interval = True
+                base_rest = (
+                    step.rest_base_seconds
+                    if step.rest_base_seconds is not None
+                    else step.target_interval
+                )
+                elapsed_in_rest = spoken_seconds
             else:
                 wait_remaining = max(0.0, step.gap_after)
-                has_target_interval = False
-
-            if step.rest_base_seconds is not None:
-                base_rest = step.rest_base_seconds
-                elapsed_in_rest = spoken_seconds if has_target_interval else 0.0
-            else:
-                base_rest = wait_remaining
+                base_rest = (
+                    step.rest_base_seconds if step.rest_base_seconds is not None else wait_remaining
+                )
                 elapsed_in_rest = 0.0
 
             paused = False

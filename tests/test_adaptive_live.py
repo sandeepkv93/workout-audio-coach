@@ -365,6 +365,33 @@ class AdaptiveLiveCoachTests(unittest.TestCase):
         self.assertAlmostEqual(sum(sleeps), 90.0 - spoken, places=6)
         self.assertIn("RPE 9:", rendered)
 
+    def test_cadence_mode_rest_without_rest_base_seconds_falls_back_to_target_interval(
+        self,
+    ) -> None:
+        cfg = _make_config(adaptive_rest=True)
+        plan = [
+            config.WorkoutStep(
+                spoken_text="Rate your effort from 1 to 10",
+                gap_after=0.0,
+                kind="rpe",
+                section="Rest",
+            ),
+            config.WorkoutStep(
+                spoken_text="Rest",
+                gap_after=60.0,
+                target_interval=60.0,
+                kind="rest",
+                section="Rest",
+            ),
+        ]
+        spoken = timeline.estimate_spoken_duration("Rest")
+        result, rendered, sleeps = self._run_with_schedule(cfg, plan, {5: "9"}, tick_seconds=1.0)
+
+        self.assertTrue(result.completed)
+        self.assertAlmostEqual(sum(sleeps), 90.0 - spoken, places=6)
+        expected_cue = adaptive.adjust_rest(60.0, 9).cue
+        self.assertIn(f"RPE 9: {expected_cue} Rest now 90s total.", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()
